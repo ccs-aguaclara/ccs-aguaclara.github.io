@@ -27,6 +27,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 header.top{position:sticky;top:0;z-index:5;background:var(--brand);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:10px}
 header.top h1{font-size:17px;margin:0;flex:1;font-weight:650}
 header.top .perfil{font-size:12px;background:rgba(255,255,255,.18);padding:3px 8px;border-radius:99px}
+header.top .sair{font:inherit;font-size:12.5px;color:#fff;background:transparent;border:1px solid rgba(255,255,255,.55);padding:4px 10px;border-radius:99px;cursor:pointer;min-height:30px}
+header.top .sair:hover{background:rgba(255,255,255,.15)}
 main{max-width:760px;margin:0 auto;padding:14px 16px 24px}
 h2{font-size:18px;margin:6px 0 12px}
 h3{font-size:15px;margin:18px 0 8px;color:var(--ink2)}
@@ -108,6 +110,7 @@ td.r,th.r{text-align:right}
 <header class="top hide" id="topo">
   <h1 id="tituloTopo">Livro Caixa</h1>
   <span class="perfil" id="perfilTopo"></span>
+  <button class="sair" id="btnSairTopo" type="button" aria-label="Sair do sistema">Sair</button>
 </header>
 
 <div id="telaLogin" class="login hide">
@@ -263,6 +266,7 @@ $('#formLogin').onsubmit = async e => {
   } finally { btn.disabled = false; }
 };
 $('#btnPendSair').onclick = () => sb.auth.signOut();
+$('#btnSairTopo').onclick = () => { if (confirm('Sair do sistema?')) sb.auth.signOut(); };
 
 // chama a função "usuarios" (roda no servidor do Supabase)
 async function funcaoUsuarios(corpo){

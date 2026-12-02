@@ -266,7 +266,7 @@ $('#btnPendSair').onclick = () => sb.auth.signOut();
 
 // chama a função "usuarios" (roda no servidor do Supabase)
 async function funcaoUsuarios(corpo){
-  const { data, error } = await sb.functions.invoke('usuarios', { body: corpo });
+  const { data, error } = await sb.functions.invoke(CFG.funcaoUsuarios || 'usuarios', { body: corpo });
   if (error) {
     let m = error.message || String(error);
     try { const j = await error.context.json(); if (j?.erro) m = j.erro; } catch {}

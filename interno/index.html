@@ -115,14 +115,13 @@ td.r,th.r{text-align:right}
   <div class="card">
     <h2 id="loginTitulo">Entrar</h2>
     <form id="formLogin">
-      <div id="campoNome" class="hide"><label for="lgNome">Seu nome</label><input id="lgNome" autocomplete="name"></div>
       <label for="lgEmail">E-mail</label><input id="lgEmail" type="email" required autocomplete="email">
       <div id="campoSenha"><label for="lgSenha">Senha</label><input id="lgSenha" type="password" minlength="8" autocomplete="current-password"></div>
       <div id="lgMsg"></div>
       <button class="btn pri full" style="margin-top:14px" id="lgBotao">Entrar</button>
     </form>
     <div class="row between small" style="margin-top:12px">
-      <a href="#" id="lnkCriar">Criar acesso</a>
+      <span class="muted">O acesso é criado pela diretoria.</span>
       <a href="#" id="lnkEsqueci">Esqueci a senha</a>
     </div>
   </div>
@@ -135,6 +134,21 @@ td.r,th.r{text-align:right}
     <p class="muted small" id="pendEmail"></p>
     <button class="btn full" id="btnPendRecarregar">Já fui liberado</button>
     <button class="btn full" style="margin-top:8px" id="btnPendSair">Sair</button>
+  </div>
+</div>
+
+<div id="telaSenha" class="login hide">
+  <div class="card">
+    <h2>Crie a sua senha</h2>
+    <p class="small">Você entrou com uma <b>senha provisória</b>. Para continuar, crie uma senha só sua (mínimo 8 caracteres). Nem quem criou o seu acesso vai saber.</p>
+    <form id="formSenha">
+      <label for="tsAtual">Senha provisória</label><input id="tsAtual" type="password" autocomplete="current-password" required>
+      <label for="tsNova">Nova senha</label><input id="tsNova" type="password" minlength="8" autocomplete="new-password" required>
+      <label for="tsRepete">Repita a nova senha</label><input id="tsRepete" type="password" minlength="8" autocomplete="new-password" required>
+      <div id="tsMsg"></div>
+      <button class="btn pri full" style="margin-top:14px" id="tsBotao">Salvar senha e entrar</button>
+    </form>
+    <button class="btn full" style="margin-top:8px" id="tsSair">Sair</button>
   </div>
 </div>
 
@@ -201,7 +215,7 @@ if (DEMO) {
   faixa.style.cssText = 'background:#c8962d;color:#1a1405;text-align:center;font-size:12.5px;font-weight:700;padding:4px 8px;position:sticky;top:0;z-index:7';
   document.body.prepend(faixa);
   $('#formLogin').insertAdjacentHTML('afterend', `<div class="msg warn small" style="margin-top:12px">Modo de teste: entre com um dos perfis de exemplo,
-    ou toque em <b>Criar acesso</b> para simular um novo membro (ele fica Pendente até alguém do perfil Lança liberar em Mais → Usuários). A senha não é conferida.</div>
+    ou entre com um usuário criado em Mais → Usuários (com a senha provisória mostrada lá). Os perfis de exemplo não conferem senha.</div>
     <div class="grid2"><button class="btn pri" id="demoLanca">Entrar como Lança</button><button class="btn" id="demoConsulta">Entrar como Consulta</button></div>`);
   $('#demoLanca').onclick = () => (marcarUso(), sb.auth.signInWithPassword({ email: 'lanca@teste', password: 'x' }));
   $('#demoConsulta').onclick = () => (marcarUso(), sb.auth.signInWithPassword({ email: 'consulta@teste', password: 'x' }));
@@ -224,47 +238,60 @@ const contaNome = id => S.contas.find(c => c.id === id)?.apelido || '—';
 const verbaNome = id => S.verbas.find(v => v.id === id)?.nome || '—';
 
 // ---------- autenticação ----------
-let modoLogin = 'entrar';
+// Não há cadastro aberto: o acesso é criado por alguém do perfil Lança (Mais → Usuários),
+// com senha provisória; no 1º acesso a pessoa cria a própria senha.
+let senhaLogin = '';   // só na memória, para não pedir a senha provisória duas vezes
+const TELAS_FORA = ['#telaLogin','#telaPendente','#telaSenha'];
 function telaLogin(){
-  ['#topo','#app','#nav','#telaPendente'].forEach(s => $(s).classList.add('hide'));
+  ['#topo','#app','#nav','#telaPendente','#telaSenha'].forEach(s => $(s).classList.add('hide'));
   $('#telaLogin').classList.remove('hide');
-  ajustarLogin();
-}
-function ajustarLogin(){
-  $('#loginTitulo').textContent = {entrar:'Entrar', criar:'Criar acesso', esqueci:'Recuperar senha'}[modoLogin];
-  $('#lgBotao').textContent = {entrar:'Entrar', criar:'Criar acesso', esqueci:'Enviar link por e-mail'}[modoLogin];
-  $('#campoNome').classList.toggle('hide', modoLogin !== 'criar');
-  $('#campoSenha').classList.toggle('hide', modoLogin === 'esqueci');
-  $('#lnkCriar').textContent = modoLogin === 'entrar' ? 'Criar acesso' : 'Já tenho acesso';
   $('#lgMsg').innerHTML = '';
 }
-$('#lnkCriar').onclick = e => { e.preventDefault(); modoLogin = modoLogin === 'entrar' ? 'criar' : 'entrar'; ajustarLogin(); };
-$('#lnkEsqueci').onclick = e => { e.preventDefault(); modoLogin = 'esqueci'; ajustarLogin(); };
+$('#lnkEsqueci').onclick = e => { e.preventDefault();
+  $('#lgMsg').innerHTML = '<div class="msg warn">Peça a alguém do perfil <b>Lança</b>: <b>Mais → Usuários → Gerar nova senha</b>. Você recebe uma senha provisória e cria a sua no primeiro acesso.</div>'; };
 $('#formLogin').onsubmit = async e => {
   e.preventDefault();
   const email = $('#lgEmail').value.trim(), senha = $('#lgSenha').value, btn = $('#lgBotao'), msg = $('#lgMsg');
   btn.disabled = true; msg.innerHTML = ''; marcarUso();
   try {
-    if (modoLogin === 'entrar') {
-      const { error } = await sb.auth.signInWithPassword({ email, password: senha }); if (error) throw error;
-    } else if (modoLogin === 'criar') {
-      const nome = $('#lgNome').value.trim();
-      if (!nome) throw new Error('Informe seu nome.');
-      if (senha.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres.');
-      const { data, error } = await sb.auth.signUp({ email, password: senha, options: { data: { nome }, emailRedirectTo: location.origin + location.pathname } });
-      if (error) throw error;
-      if (!data.session) msg.innerHTML = '<div class="msg ok">Acesso criado. Confirme pelo link enviado ao seu e-mail e depois entre.</div>';
-    } else {
-      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname + '#nova-senha' });
-      if (error) throw error;
-      msg.innerHTML = '<div class="msg ok">Enviamos um link para redefinir a senha.</div>';
-    }
+    senhaLogin = senha;
+    const { error } = await sb.auth.signInWithPassword({ email, password: senha }); if (error) throw error;
+    $('#lgSenha').value = '';
   } catch (err) {
     const m = erroMsg(err);
     msg.innerHTML = `<div class="msg bad">${esc(/Invalid login/i.test(m) ? 'E-mail ou senha incorretos.' : /Email not confirmed/i.test(m) ? 'Confirme seu e-mail pelo link enviado antes de entrar.' : m)}</div>`;
   } finally { btn.disabled = false; }
 };
 $('#btnPendSair').onclick = () => sb.auth.signOut();
+
+// chama a função "usuarios" (roda no servidor do Supabase)
+async function funcaoUsuarios(corpo){
+  const { data, error } = await sb.functions.invoke('usuarios', { body: corpo });
+  if (error) {
+    let m = error.message || String(error);
+    try { const j = await error.context.json(); if (j?.erro) m = j.erro; } catch {}
+    if (/Failed to send|Failed to fetch|NetworkError/i.test(m)) m = 'Não foi possível falar com o servidor. Verifique a internet (ou se a função "usuarios" foi instalada no Supabase).';
+    throw new Error(m);
+  }
+  if (data?.erro) throw new Error(data.erro);
+  return data;
+}
+function conferirNovaSenha(nova, repete){
+  if (nova.length < 8) throw new Error('A nova senha precisa ter pelo menos 8 caracteres.');
+  if (nova !== repete) throw new Error('As duas senhas novas não são iguais.');
+}
+$('#tsSair').onclick = () => sb.auth.signOut();
+$('#formSenha').onsubmit = async e => {
+  e.preventDefault();
+  const btn = $('#tsBotao'), msg = $('#tsMsg'); btn.disabled = true; msg.innerHTML = ''; marcarUso();
+  try {
+    conferirNovaSenha($('#tsNova').value, $('#tsRepete').value);
+    await funcaoUsuarios({ acao: 'definir_senha', senha_atual: $('#tsAtual').value, senha_nova: $('#tsNova').value });
+    ['#tsAtual','#tsNova','#tsRepete'].forEach(s => $(s).value = ''); senhaLogin = '';
+    toast('Senha criada. Bem-vindo(a)!'); await iniciar();
+  } catch (err) { msg.innerHTML = `<div class="msg bad">${esc(erroMsg(err))}</div>`; }
+  finally { btn.disabled = false; }
+};
 $('#btnPendRecarregar').onclick = () => iniciar();
 
 sb.auth.onAuthStateChange((ev) => {
@@ -307,17 +334,24 @@ async function iniciar(){
     S.user = session.user;
     const { data: p } = await sb.from('perfis').select('*').eq('id', S.user.id).maybeSingle();
     S.perfil = p || { perfil: 'pendente', nome: '', email: S.user.email };
+    if (S.perfil.trocar_senha && S.perfil.perfil !== 'inativo') {
+      ['#topo','#app','#nav','#telaLogin','#telaPendente'].forEach(s => $(s).classList.add('hide'));
+      $('#telaSenha').classList.remove('hide'); $('#tsMsg').innerHTML = '';
+      $('#tsAtual').value = senhaLogin; $('#tsAtual').closest('form').querySelector('label').classList.toggle('hide', !!senhaLogin);
+      $('#tsAtual').classList.toggle('hide', !!senhaLogin);
+      return;
+    }
     if (!['consulta','lanca'].includes(S.perfil.perfil)) {
-      ['#topo','#app','#nav','#telaLogin'].forEach(s => $(s).classList.add('hide'));
+      ['#topo','#app','#nav','#telaLogin','#telaSenha'].forEach(s => $(s).classList.add('hide'));
       $('#telaPendente').classList.remove('hide');
       const inativo = S.perfil.perfil === 'inativo';
       $('#pendTitulo').textContent = inativo ? 'Acesso desativado' : 'Aguardando liberação';
       $('#pendTexto').innerHTML = inativo ? 'Seu acesso ao livro caixa foi desativado. Em caso de dúvida, procure a diretoria do Conselho.'
-        : 'Seu acesso foi criado. Um responsável pelo livro caixa precisa liberar o seu perfil (<b>Lança</b> ou <b>Consulta</b>).';
+        : 'Seu acesso ainda não foi liberado. Procure alguém do perfil <b>Lança</b> para escolher o seu perfil (<b>Lança</b> ou <b>Consulta</b>).';
       $('#pendEmail').textContent = 'Conectado como ' + (S.user.email || '');
       return;
     }
-    ['#telaLogin','#telaPendente'].forEach(s => $(s).classList.add('hide'));
+    TELAS_FORA.forEach(s => $(s).classList.add('hide'));
     ['#topo','#app','#nav'].forEach(s => $(s).classList.remove('hide'));
     $('#perfilTopo').textContent = podeLancar() ? 'Lança' : 'Consulta';
     $('#navLancar').classList.toggle('hide', !podeLancar());
@@ -802,12 +836,28 @@ TELAS.mais = async () => {
     ${podeLancar() ? '<div class="item" data-ir="backup"><div class="grow"><div class="desc">Backup completo</div><div class="muted small">Baixar planilhas + todas as fotos em um arquivo .zip</div></div></div>' : ''}
   </div>
   <div class="card"><div class="muted small">Conectado como</div><b>${esc(S.perfil.nome || S.user.email)}</b> · ${podeLancar() ? 'Lança' : 'Consulta'}<br><span class="muted small">${esc(S.user.email)}</span>
-  <button class="btn full" style="margin-top:12px" id="mSair">Sair</button></div>
+  <div class="grid2" style="margin-top:12px"><button class="btn" id="mSenha">Trocar minha senha</button><button class="btn" id="mSair">Sair</button></div></div>
   ${DEMO ? `<div class="card"><b>Modo de teste</b><p class="muted small">Os dados abaixo ficam só neste navegador.</p>
     <div class="grid2">${podeLancar() ? '<button class="btn" id="demoEx">Carregar exemplo</button>' : ''}<button class="btn bad" id="demoLimpar">Apagar dados de teste</button></div></div>` : ''}
   <p class="muted small">Dica: no celular, use "Adicionar à tela inicial" no menu do navegador para abrir como aplicativo.</p>`;
   app.querySelectorAll('[data-ir]').forEach(el => el.onclick = () => ir(el.dataset.ir));
   $('#mSair').onclick = () => sb.auth.signOut();
+  $('#mSenha').onclick = () => {
+    const c = abrir('Trocar minha senha', `<form id="fSenha">
+      <label for="fsAtual">Senha atual</label><input id="fsAtual" type="password" autocomplete="current-password" required>
+      <label for="fsNova">Nova senha (mínimo 8 caracteres)</label><input id="fsNova" type="password" minlength="8" autocomplete="new-password" required>
+      <label for="fsRepete">Repita a nova senha</label><input id="fsRepete" type="password" minlength="8" autocomplete="new-password" required>
+      <div id="fsMsg"></div><button class="btn pri full" style="margin-top:14px">Salvar nova senha</button></form>`);
+    c.querySelector('#fSenha').onsubmit = async e => {
+      e.preventDefault(); const b = e.target.querySelector('button'); b.disabled = true;
+      try {
+        conferirNovaSenha(c.querySelector('#fsNova').value, c.querySelector('#fsRepete').value);
+        await funcaoUsuarios({ acao: 'definir_senha', senha_atual: c.querySelector('#fsAtual').value, senha_nova: c.querySelector('#fsNova').value });
+        fechar(); toast('Senha alterada.');
+      } catch (err) { c.querySelector('#fsMsg').innerHTML = `<div class="msg bad">${esc(erroMsg(err))}</div>`; }
+      finally { b.disabled = false; }
+    };
+  };
   $('#demoEx')?.addEventListener('click', async () => { await sb.demo.carregarExemplo(); toast('Exemplo carregado.'); ir('painel'); });
   $('#demoLimpar')?.addEventListener('click', async () => {
     if (!confirm('Apagar todos os dados de teste deste navegador?')) return;
@@ -1011,43 +1061,74 @@ async function telaImportacao(X, ex, nomeArq, conta, aoTerminar){
 }
 
 // ---------- Usuários ----------
+// mostra a senha provisória UMA vez, com a mensagem pronta para enviar à pessoa
+function mostrarSenhaProvisoria(nome, email, senha){
+  const link = location.origin + location.pathname;
+  const texto = `Olá, ${nome}! Seu acesso à área interna do CCS Água Clara foi criado.\nEndereço: ${link}\nE-mail: ${email}\nSenha provisória: ${senha}\nNo primeiro acesso você vai criar a sua própria senha.`;
+  const c = abrir('Senha provisória', `<p>Acesso de <b>${esc(nome)}</b> (${esc(email)}).</p>
+    <div class="card" style="text-align:center;font-size:22px;font-weight:700;letter-spacing:1px;font-family:monospace">${esc(senha)}</div>
+    <p class="small">Envie à pessoa de forma reservada (mensagem particular ou pessoalmente). <b>Esta senha não aparece de novo.</b>
+      No primeiro acesso ela será obrigada a criar a própria senha; até lá não vê nenhum dado.</p>
+    <button class="btn pri full" id="spCopiar">Copiar mensagem com endereço, e-mail e senha</button>
+    <button class="btn full" style="margin-top:8px" id="spOk">Pronto</button>`);
+  c.querySelector('#spCopiar').onclick = async () => {
+    try { await navigator.clipboard.writeText(texto); toast('Mensagem copiada.'); } catch { prompt('Copie a mensagem:', texto); }
+  };
+  c.querySelector('#spOk').onclick = () => { fechar(); ir('usuarios'); };
+}
+
 TELAS.usuarios = async () => {
   if (!podeLancar()) return ir('mais');
   const { data, error } = await sb.from('perfis').select('*').order('criado_em'); if (error) throw error;
   const rotulo = { pendente:'Pendente (sem acesso)', consulta:'Consulta', lanca:'Lança', inativo:'Desativado (sem acesso)' };
-  const link = location.origin + location.pathname;
   const ordem = { pendente: 0, lanca: 1, consulta: 2, inativo: 3 };
   const lista = [...data].sort((a, b) => ordem[a.perfil] - ordem[b.perfil] || String(a.nome).localeCompare(String(b.nome)));
   const pend = data.filter(p => p.perfil === 'pendente').length;
   app.innerHTML = `<h2>Usuários e perfis</h2>
-  <div class="card"><b>Como incluir uma pessoa</b>
-    <ol class="small" style="padding-left:18px;margin:8px 0">
-      <li>Envie a ela o endereço do livro caixa: <b style="word-break:break-all">${esc(link)}</b></li>
-      <li>Ela toca em <b>Criar acesso</b> e informa nome, e-mail e uma senha só dela${DEMO ? '' : ' (e confirma pelo e-mail que receber)'}.</li>
-      <li>Ela aparece aqui como <b>Pendente</b>. Escolha <b>Consulta</b> ou <b>Lança</b>.</li>
-    </ol>
-    <button class="btn full" id="uCopiar">Copiar o endereço para enviar</button>
-    <p class="muted small" style="margin:8px 0 0">Cada pessoa cria a própria senha: ninguém, nem quem libera, fica sabendo a senha dos outros.
-      Quem sair do Conselho deve ser marcado como <b>Desativado</b>: perde o acesso na hora, e o histórico do que fez continua guardado.</p></div>
-  <div class="card small"><b>Lança</b>: registra contas, verbas, lançamentos, fotos, conciliação e libera usuários.<br>
+  <div class="card"><b>Adicionar usuário</b>
+    <form id="uForm" style="margin-top:6px">
+      <label for="uNome">Nome</label><input id="uNome" maxlength="80" required autocomplete="off">
+      <label for="uEmail">E-mail</label><input id="uEmail" type="email" required autocomplete="off">
+      <label for="uPerfil">Perfil</label><select id="uPerfil"><option value="consulta">Consulta (só visualiza)</option><option value="lanca">Lança (lança e administra)</option></select>
+      <div id="uMsg"></div>
+      <button class="btn pri full" style="margin-top:12px">Criar acesso com senha provisória</button>
+    </form>
+    <p class="muted small" style="margin:8px 0 0">O app gera uma senha provisória para você passar à pessoa. No primeiro acesso ela cria a própria senha:
+      depois disso ninguém, nem quem criou, sabe a senha dela. Quem sair do Conselho deve ser marcado como <b>Desativado</b>:
+      perde o acesso na hora, e o histórico do que fez continua guardado.</p></div>
+  <div class="card small"><b>Lança</b>: registra contas, verbas, lançamentos, fotos, conciliação e cria usuários.<br>
     <b>Consulta</b>: só visualiza (indicado para conselho fiscal, presidência e membros).<br>
     <b>Pendente / Desativado</b>: não vê nada.</div>
-  ${pend ? `<div class="msg warn">${pend} pessoa(s) aguardando liberação.</div>` : ''}
-  <div class="card">${lista.map(p => `<div class="chk" style="align-items:flex-start"><div class="grow"><b>${esc(p.nome || '(sem nome)')}</b>${p.id === S.user.id ? ' <span class="badge">você</span>' : ''}${p.perfil === 'pendente' ? ' <span class="badge warn">novo</span>' : ''}
-      <br><span class="muted small">${esc(p.email)} · desde ${dataBR(p.criado_em)}</span></div>
+  ${pend ? `<div class="msg warn">${pend} pessoa(s) sem perfil liberado.</div>` : ''}
+  <div class="card">${lista.map(p => `<div class="chk" style="align-items:flex-start;flex-wrap:wrap"><div class="grow"><b>${esc(p.nome || '(sem nome)')}</b>${p.id === S.user.id ? ' <span class="badge">você</span>' : ''}${p.trocar_senha && p.perfil !== 'inativo' ? ' <span class="badge warn">senha provisória</span>' : ''}
+      <br><span class="muted small">${esc(p.email)} · desde ${dataBR(p.criado_em)}</span>
+      ${p.id !== S.user.id && p.perfil !== 'inativo' ? `<br><a href="#" class="small" data-senha="${p.id}">Gerar nova senha</a>` : ''}</div>
     <select data-p="${p.id}" data-antes="${p.perfil}" aria-label="Perfil de ${esc(p.nome || p.email)}" style="width:auto" ${p.id === S.user.id ? 'disabled title="Peça a outra pessoa do perfil Lança para alterar o seu perfil"' : ''}>${opts(rotulo, p.perfil)}</select></div>`).join('')}</div>
   <p class="muted small">Recomendação: ter pelo menos duas pessoas no perfil Lança (para não ficar sem acesso se uma sair) e deixar o conselho fiscal como Consulta.</p>`;
-  $('#uCopiar').onclick = async () => {
-    try { await navigator.clipboard.writeText(link); toast('Endereço copiado.'); } catch { prompt('Copie o endereço:', link); }
+  $('#uForm').onsubmit = async e => {
+    e.preventDefault(); const b = e.target.querySelector('button'), msg = $('#uMsg'); msg.innerHTML = '';
+    const nome = $('#uNome').value.trim(), email = $('#uEmail').value.trim().toLowerCase(), perfil = $('#uPerfil').value;
+    if (perfil === 'lanca' && !confirm(`Criar ${nome} com perfil LANÇA? A pessoa poderá lançar, alterar cadastros e criar outros usuários.`)) return;
+    b.disabled = true;
+    try { const r = await funcaoUsuarios({ acao: 'criar', nome, email, perfil }); mostrarSenhaProvisoria(nome, email, r.senha); }
+    catch (err) { msg.innerHTML = `<div class="msg bad">${esc(erroMsg(err))}</div>`; }
+    finally { b.disabled = false; }
   };
+  app.querySelectorAll('[data-senha]').forEach(a => a.onclick = async e => {
+    e.preventDefault();
+    const p = data.find(x => x.id === a.dataset.senha);
+    if (!confirm(`Gerar nova senha provisória para ${p.nome || p.email}?\n\nA senha atual dela deixa de valer e ela fica sem ver os dados até criar uma nova senha.`)) return;
+    try { const r = await funcaoUsuarios({ acao: 'nova_senha', id: p.id }); mostrarSenhaProvisoria(p.nome || p.email, p.email, r.senha); }
+    catch (err) { toast(erroMsg(err)); }
+  });
   app.querySelectorAll('[data-p]').forEach(sel => sel.onchange = async () => {
     const novo = sel.value, nome = sel.closest('.chk').querySelector('b').textContent;
-    const avisos = { lanca: `Dar o perfil LANÇA para ${nome}? A pessoa poderá lançar, alterar cadastros e liberar outras pessoas.`,
+    const avisos = { lanca: `Dar o perfil LANÇA para ${nome}? A pessoa poderá lançar, alterar cadastros e criar outros usuários.`,
       inativo: `Desativar o acesso de ${nome}? A pessoa deixa de ver o livro caixa imediatamente.` };
     if (avisos[novo] && !confirm(avisos[novo])) { sel.value = sel.dataset.antes; return; }
     const { error } = await sb.from('perfis').update({ perfil: novo }).eq('id', sel.dataset.p);
     if (error) { sel.value = sel.dataset.antes; toast(erroMsg(error)); return; }
-    sel.dataset.antes = novo; toast('Perfil atualizado.');
+    sel.dataset.antes = novo; toast('Perfil atualizado.'); ir('usuarios');
   });
 };
 
@@ -1058,9 +1139,13 @@ TELAS.auditoria = async () => {
   const { data: ps } = ids.length ? await sb.from('perfis').select('id,nome,email').in('id', ids) : { data: [] };
   const nome = id => { const p = (ps || []).find(x => x.id === id); return p ? (p.nome || p.email) : 'Sistema'; };
   const acao = { INSERT: 'criou', UPDATE: 'alterou' };
+  const evUsuario = { USUARIO_CRIADO: 'criou o acesso de', SENHA_PROVISORIA: 'gerou nova senha provisória para', SENHA_DEFINIDA: 'criou/trocou a própria senha' };
+  const linha = a => a.tabela === 'usuarios'
+    ? `${nome(a.usuario)} ${evUsuario[a.acao] || a.acao}${a.acao === 'SENHA_DEFINIDA' ? '' : ' ' + (a.dados?.nome || a.dados?.email || '')}`
+    : `${nome(a.usuario)} ${acao[a.acao] || a.acao} ${tab[a.tabela] || a.tabela} nº ${a.registro_id}`;
   const tab = { lancamentos: 'lançamento', contas: 'conta', verbas: 'verba', anexos: 'foto', conciliacoes: 'conciliação', perfis: 'perfil' };
   app.innerHTML = `<h2>Histórico de alterações</h2><p class="muted small" style="margin-top:-6px">Últimos 100 registros. Nada pode ser apagado pelo app.</p>
-  <div class="card list">${data.map(a => `<div class="item" style="cursor:default"><div class="grow"><div class="desc">${esc(nome(a.usuario))} ${esc(acao[a.acao] || a.acao)} ${esc(tab[a.tabela] || a.tabela)} nº ${esc(a.registro_id)}</div>
+  <div class="card list">${data.map(a => `<div class="item" style="cursor:default"><div class="grow"><div class="desc">${esc(linha(a))}</div>
     <div class="muted small">${new Date(a.quando).toLocaleString('pt-BR')}</div></div></div>`).join('') || '<div class="empty">Sem registros.</div>'}</div>`;
 };
 

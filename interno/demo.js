@@ -25,7 +25,7 @@ async function idbSet(k, v) { const d = await idb(); return new Promise((ok, e) 
 async function idbClear() { const d = await idb(); return new Promise((ok, e) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').clear(); t.oncomplete = () => ok(); t.onerror = () => e(t.error); }); }
 
 const vazio = () => ({ seq: {}, perfis: Object.values(USUARIOS).map(u => ({ id: u.id, nome: u.nome, email: u.email, perfil: u.perfil, criado_em: new Date().toISOString() })),
-  contas: [], verbas: [], lancamentos: [], anexos: [], conciliacoes: [], auditoria: [] });
+  contas: [], verbas: [], lancamentos: [], anexos: [], conciliacoes: [], auditoria: [], senhas: {} });
 
 export async function criarClienteDemo() {
   let D = (await idbGet('dados')) || vazio();
@@ -38,7 +38,8 @@ export async function criarClienteDemo() {
   const r2 = v => Math.round(Number(v) * 100) / 100;
   const erro = m => ({ data: null, error: { message: m }, count: null });
   const uid = () => sessao?.user?.id || null;
-  const perfil = () => D.perfis.find(p => p.id === uid())?.perfil || 'pendente';
+  const perfil = () => { const p = D.perfis.find(p => p.id === uid()); return !p || p.trocar_senha ? 'pendente' : p.perfil; };
+  D.senhas = D.senhas || {};
   const podeLer = () => ['consulta', 'lanca'].includes(perfil());
   const podeLancar = () => perfil() === 'lanca';
   const RLS = 'new row violates row-level security policy (modo de teste: perfil sem permissão)';
@@ -110,7 +111,7 @@ export async function criarClienteDemo() {
     mud = { ...mud }; delete mud.criado_por; delete mud.criado_em; delete mud.id;
     const muda = k => k in mud && mud[k] !== r[k];
     if (t === 'perfis') {
-      if (muda('email')) throw new Error('Só o nome e o perfil podem ser alterados.');
+      if (muda('email') || muda('trocar_senha')) throw new Error('Só o nome e o perfil podem ser alterados.');
       if (muda('perfil') && r.id === uid()) throw new Error('Você não pode alterar o seu próprio perfil. Peça a outra pessoa do perfil Lança.');
       if (r.perfil === 'lanca' && muda('perfil') && !D.perfis.some(p => p.perfil === 'lanca' && p.id !== r.id)) throw new Error('É preciso manter pelo menos uma pessoa no perfil Lança.');
     }
@@ -259,21 +260,11 @@ export async function criarClienteDemo() {
   const auth = {
     async getSession() { return { data: { session: sessao }, error: null }; },
     onAuthStateChange(f) { ouvintes.push(f); return { data: { subscription: { unsubscribe() {} } } }; },
-    async signInWithPassword({ email }) {
+    async signInWithPassword({ email, password }) {
       const em = String(email).trim().toLowerCase();
       const u = USUARIOS[em] || D.perfis.find(p => p.email === em);
-      if (!u) return erro('Invalid login credentials');
+      if (!u || (D.senhas[u.id] && D.senhas[u.id] !== password)) return erro('Invalid login credentials');
       sessao = { user: { id: u.id, email: u.email } }; await idbSet('sessao', sessao); avisar('SIGNED_IN'); return { data: { session: sessao }, error: null };
-    },
-    // no modo de teste, "Criar acesso" cria um usuário Pendente (a senha não é conferida)
-    async signUp({ email, options }) {
-      const em = String(email || '').trim().toLowerCase();
-      if (!/^[^@\s]+@[^@\s]+$/.test(em)) return erro('E-mail inválido.');
-      if (USUARIOS[em] || D.perfis.some(p => p.email === em)) return erro('User already registered');
-      const p = { id: 'u-' + Date.now().toString(36), nome: String(options?.data?.nome || '').slice(0, 80), email: em, perfil: 'pendente', criado_em: agora() };
-      D.perfis.push(p); auditar('perfis', p, 'INSERT');
-      sessao = { user: { id: p.id, email: em } }; await salvar(); await idbSet('sessao', sessao); avisar('SIGNED_IN');
-      return { data: { session: sessao, user: sessao.user }, error: null };
     },
     async resetPasswordForEmail() { return erro('Indisponível no modo de teste.'); },
     async updateUser() { return erro('Indisponível no modo de teste.'); },
@@ -301,5 +292,52 @@ export async function criarClienteDemo() {
     }
   };
 
-  return { auth, from: t => new Q(t), rpc, storage, demo };
+  // ---------- função "usuarios" (no Supabase real roda no servidor) ----------
+  const senhaProvisoria = () => {
+    const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (;;) { const s = Array.from(crypto.getRandomValues(new Uint32Array(12)), x => a[x % a.length]).join('');
+      if (/[2-9]/.test(s) && /[a-z]/.test(s) && /[A-Z]/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`; }
+  };
+  const functions = {
+    async invoke(nome, { body } = {}) {
+      const falha = m => ({ data: { erro: m }, error: null });
+      if (nome !== 'usuarios') return falha('Função desconhecida.');
+      const eu = D.perfis.find(p => p.id === uid()); if (!eu) return falha('Sessão expirada. Entre de novo.');
+      const reg = (id, acao, dados) => D.auditoria.push({ id: prox('auditoria'), tabela: 'usuarios', registro_id: id, acao, dados, usuario: uid(), quando: agora() });
+      const soLanca = eu.perfil === 'lanca' && !eu.trocar_senha;
+      if (body?.acao === 'criar') {
+        if (!soLanca) return falha('Só o perfil Lança pode fazer isso.');
+        const nomeP = String(body.nome || '').trim().slice(0, 80), email = String(body.email || '').trim().toLowerCase();
+        if (!nomeP) return falha('Informe o nome.');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return falha('E-mail inválido.');
+        if (!['consulta', 'lanca'].includes(body.perfil)) return falha('Perfil inválido.');
+        if (USUARIOS[email] || D.perfis.some(p => p.email === email)) return falha('Já existe um acesso com esse e-mail. Se a pessoa esqueceu a senha, use "Gerar nova senha" na lista.');
+        const p = { id: 'u-' + Date.now().toString(36), nome: nomeP, email, perfil: body.perfil, trocar_senha: true, criado_em: agora() };
+        const senha = senhaProvisoria(); D.perfis.push(p); D.senhas[p.id] = senha;
+        reg(p.id, 'USUARIO_CRIADO', { nome: nomeP, email, perfil: body.perfil }); await salvar();
+        return { data: { ok: true, id: p.id, senha }, error: null };
+      }
+      if (body?.acao === 'nova_senha') {
+        if (!soLanca) return falha('Só o perfil Lança pode fazer isso.');
+        if (body.id === eu.id) return falha('Para trocar a sua própria senha use "Trocar minha senha".');
+        const alvo = D.perfis.find(p => p.id === body.id); if (!alvo) return falha('Usuário não encontrado.');
+        if (alvo.perfil === 'inativo') return falha('Esse acesso está desativado. Mude o perfil antes de gerar senha.');
+        const senha = senhaProvisoria(); D.senhas[alvo.id] = senha; alvo.trocar_senha = true;
+        reg(alvo.id, 'SENHA_PROVISORIA', { nome: alvo.nome, email: alvo.email }); await salvar();
+        return { data: { ok: true, senha }, error: null };
+      }
+      if (body?.acao === 'definir_senha') {
+        const atual = String(body.senha_atual || ''), nova = String(body.senha_nova || '');
+        if (nova.length < 8) return falha('A nova senha precisa ter pelo menos 8 caracteres.');
+        if (nova === atual) return falha('A nova senha precisa ser diferente da atual.');
+        if (D.senhas[eu.id] && D.senhas[eu.id] !== atual) return falha('Senha atual incorreta.');
+        D.senhas[eu.id] = nova; eu.trocar_senha = false;
+        reg(eu.id, 'SENHA_DEFINIDA', { nome: eu.nome }); await salvar();
+        return { data: { ok: true }, error: null };
+      }
+      return falha('Ação desconhecida.');
+    }
+  };
+
+  return { auth, from: t => new Q(t), rpc, storage, functions, demo };
 }

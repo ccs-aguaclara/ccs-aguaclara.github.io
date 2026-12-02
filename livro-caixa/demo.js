@@ -46,6 +46,9 @@ export async function criarClienteDemo() {
     dados: acao === 'UPDATE' ? { antes, depois: reg } : reg, usuario: uid(), quando: agora() });
 
   // ---------- regras (equivalentes aos triggers do schema.sql) ----------
+  const flag = { transferindo: false, desfazendo: false };
+  const dBR = d => d.split('-').reverse().join('/');
+  const somaDias = n => { const d = new Date(hojeLocal() + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
   const saldoVerba = id => r2(D.lancamentos.filter(l => l.verba_id === id).reduce((s, l) => s + l.valor * l.sinal, 0));
   function inserirLanc(n) {
     const v = D.verbas.find(x => x.id === Number(n.verba_id));
@@ -60,11 +63,23 @@ export async function criarClienteDemo() {
       const o = D.lancamentos.find(x => x.id === l.estorno_de);
       if (!o) throw new Error('Estorno sem lançamento de origem.');
       if (o.estornado) throw new Error('Este lançamento já foi estornado.');
-      Object.assign(l, { categoria: o.categoria, sinal: -o.sinal, valor: o.valor, conta_id: o.conta_id, verba_id: o.verba_id });
+      if (o.transferencia_id && !flag.desfazendo) throw new Error('Para transferências, use "Desfazer transferência".');
+      Object.assign(l, { categoria: o.categoria, sinal: -o.sinal, valor: o.valor, conta_id: o.conta_id, verba_id: o.verba_id, transferencia_id: null });
     } else {
+      if (['transferencia_saida', 'transferencia_entrada'].includes(l.tipo)) { if (!flag.transferindo) throw new Error('Transferências só podem ser feitas pela opção Transferir.'); }
+      else l.transferencia_id = null;
+      l.estorno_de = null;
+      const c = D.contas.find(x => x.id === l.conta_id);
+      if (v.encerrada) throw new Error(`A verba "${v.nome}" está encerrada. Reabra a verba para lançar nela.`);
+      if (c.ativa === false) throw new Error(`A conta "${c.apelido}" está inativa.`);
+      if (l.data < c.data_saldo_inicial) throw new Error(`Data anterior ao saldo inicial da conta (${dBR(c.data_saldo_inicial)}).`);
+      if (l.data > somaDias(60)) throw new Error(`Data muito no futuro (${dBR(l.data)}). Confira a data.`);
       l.categoria = { entrada: 'entrada', saida: 'saida', tarifa: 'saida' }[l.tipo] || 'transferencia';
       l.sinal = ['entrada', 'transferencia_entrada'].includes(l.tipo) ? 1 : -1;
     }
+    const fech = D.conciliacoes.filter(k => k.conta_id === l.conta_id && k.fechada).map(k => k.mes).sort().pop();
+    if (fech && l.data.slice(0, 7) <= fech.slice(0, 7))
+      throw new Error(`O mês ${fech.slice(5, 7)}/${fech.slice(0, 4)} desta conta já foi conciliado e fechado. Para lançar com data até esse mês, reabra a conciliação.`);
     if (l.sinal === -1) { const s = saldoVerba(l.verba_id); if (s - l.valor < -0.005) throw new Error(`Saldo insuficiente na verba (saldo atual: ${s.toFixed(2).replace('.', ',')}).`); }
     l.id = prox('lancamentos'); D.lancamentos.push(l); auditar('lancamentos', l, 'INSERT');
     if (l.tipo === 'estorno') { D.lancamentos.find(x => x.id === l.estorno_de).estornado = true; l.estornado = true; }
@@ -86,11 +101,23 @@ export async function criarClienteDemo() {
         valor_previsto: n.valor_previsto ?? null, prazo_prestacao: n.prazo_prestacao || null, encerrada: false });
     }
     if (t === 'conciliacoes' && D.conciliacoes.some(c => c.conta_id === n.conta_id && c.mes === n.mes)) throw new Error('Já existe conciliação para esta conta e mês.');
+    if (t === 'conciliacoes') r.fechada = !!n.fechada;
     if (t === 'anexos' && !D.lancamentos.some(l => l.id === Number(n.lancamento_id))) throw new Error('Lançamento inexistente.');
     D[t].push(r); auditar(t, r, 'INSERT'); return r;
   }
   function atualizar(t, r, mud) {
     const antes = { ...r };
+    mud = { ...mud }; delete mud.criado_por; delete mud.criado_em; delete mud.id;
+    const muda = k => k in mud && mud[k] !== r[k];
+    if (t === 'perfis') {
+      if (muda('email')) throw new Error('Só o nome e o perfil podem ser alterados.');
+      if (muda('perfil') && r.id === uid()) throw new Error('Você não pode alterar o seu próprio perfil. Peça a outra pessoa do perfil Lança.');
+      if (r.perfil === 'lanca' && muda('perfil') && !D.perfis.some(p => p.perfil === 'lanca' && p.id !== r.id)) throw new Error('É preciso manter pelo menos uma pessoa no perfil Lança.');
+    }
+    if (t === 'contas' && (muda('saldo_inicial') || muda('data_saldo_inicial'))) throw new Error('O saldo inicial já foi lançado e não pode ser alterado. Faça um lançamento de ajuste.');
+    if (t === 'verbas' && (muda('conta_id') || ('tipo' in mud && (mud.tipo === 'livre') !== (r.tipo === 'livre')))) throw new Error('A conta da verba e a verba "Recursos livres" não podem ser alteradas.');
+    if (t === 'lancamentos' && (muda('estorno_de') || muda('transferencia_id'))) throw new Error('Vínculos de estorno e transferência não podem ser alterados.');
+    if (t === 'lancamentos' && muda('estornado')) throw new Error('A marca de estornado não pode ser alterada manualmente.');
     if (t === 'lancamentos') for (const k of ['valor', 'tipo', 'conta_id', 'verba_id', 'data', 'sinal', 'categoria'])
       if (k in mud && mud[k] !== r[k]) throw new Error('Valor, tipo, data, conta e verba não podem ser alterados. Faça um estorno e lance de novo.');
     if (t === 'lancamentos') for (const k of ['descricao', 'favorecido', 'forma', 'doc_bancario', 'doc_fiscal'])
@@ -179,12 +206,18 @@ export async function criarClienteDemo() {
         if (p.p_verba_origem === p.p_verba_destino) return erro('Escolha verbas diferentes.');
         const o = D.verbas.find(v => v.id === p.p_verba_origem), d = D.verbas.find(v => v.id === p.p_verba_destino);
         const tid = (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
+        if (!o || !d) return erro('Verba de origem ou destino não encontrada.');
+        flag.transferindo = true;
+        try {
         inserirLanc({ data: p.p_data, conta_id: o.conta_id, verba_id: o.id, tipo: 'transferencia_saida', valor: p.p_valor, descricao: p.p_descricao, forma: 'transferencia', transferencia_id: tid });
         inserirLanc({ data: p.p_data, conta_id: d.conta_id, verba_id: d.id, tipo: 'transferencia_entrada', valor: p.p_valor, descricao: p.p_descricao, forma: 'transferencia', transferencia_id: tid });
+        } catch (e) { D.lancamentos = D.lancamentos.filter(l => l.transferencia_id !== tid); throw e; } finally { flag.transferindo = false; }
         await salvar(); return { data: tid, error: null };
       }
       if (nome === 'estornar') {
+        if (!String(p.p_motivo || '').trim()) return erro('Informe o motivo do estorno.');
         const o = D.lancamentos.find(l => l.id === p.p_lancamento);
+        if (!o) return erro('Lançamento não encontrado.');
         const n = inserirLanc({ data: hojeLocal(), conta_id: o.conta_id, verba_id: o.verba_id, tipo: 'estorno', valor: o.valor, descricao: 'Estorno: ' + (p.p_motivo || ''), forma: o.forma, estorno_de: o.id });
         await salvar(); return { data: n.id, error: null };
       }
@@ -196,7 +229,9 @@ export async function criarClienteDemo() {
         if (e.estornado || s.estornado) return erro('Esta transferência já foi desfeita.');
         const sd = saldoVerba(e.verba_id);
         if (sd - e.valor < -0.005) return erro(`Não dá para desfazer: a verba de destino já usou o dinheiro (saldo atual: ${sd.toFixed(2).replace('.', ',')}).`);
-        for (const o of [e, s]) inserirLanc({ data: hojeLocal(), conta_id: o.conta_id, verba_id: o.verba_id, tipo: 'estorno', valor: o.valor, descricao: 'Estorno: Transferência desfeita: ' + (p.p_motivo || ''), forma: o.forma, estorno_de: o.id });
+        if (!String(p.p_motivo || '').trim()) return erro('Informe o motivo.');
+        flag.desfazendo = true;
+        try { for (const o of [e, s]) inserirLanc({ data: hojeLocal(), conta_id: o.conta_id, verba_id: o.verba_id, tipo: 'estorno', valor: o.valor, descricao: 'Estorno: Transferência desfeita: ' + (p.p_motivo || ''), forma: o.forma, estorno_de: o.id }); } finally { flag.desfazendo = false; }
         await salvar(); return { data: tid, error: null };
       }
       return erro('Função desconhecida: ' + nome);
@@ -225,11 +260,21 @@ export async function criarClienteDemo() {
     async getSession() { return { data: { session: sessao }, error: null }; },
     onAuthStateChange(f) { ouvintes.push(f); return { data: { subscription: { unsubscribe() {} } } }; },
     async signInWithPassword({ email }) {
-      const u = USUARIOS[String(email).trim().toLowerCase()];
+      const em = String(email).trim().toLowerCase();
+      const u = USUARIOS[em] || D.perfis.find(p => p.email === em);
       if (!u) return erro('Invalid login credentials');
       sessao = { user: { id: u.id, email: u.email } }; await idbSet('sessao', sessao); avisar('SIGNED_IN'); return { data: { session: sessao }, error: null };
     },
-    async signUp() { return erro('No modo de teste, use os botões "Entrar como Lança" ou "Entrar como Consulta".'); },
+    // no modo de teste, "Criar acesso" cria um usuário Pendente (a senha não é conferida)
+    async signUp({ email, options }) {
+      const em = String(email || '').trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+$/.test(em)) return erro('E-mail inválido.');
+      if (USUARIOS[em] || D.perfis.some(p => p.email === em)) return erro('User already registered');
+      const p = { id: 'u-' + Date.now().toString(36), nome: String(options?.data?.nome || '').slice(0, 80), email: em, perfil: 'pendente', criado_em: agora() };
+      D.perfis.push(p); auditar('perfis', p, 'INSERT');
+      sessao = { user: { id: p.id, email: em } }; await salvar(); await idbSet('sessao', sessao); avisar('SIGNED_IN');
+      return { data: { session: sessao, user: sessao.user }, error: null };
+    },
     async resetPasswordForEmail() { return erro('Indisponível no modo de teste.'); },
     async updateUser() { return erro('Indisponível no modo de teste.'); },
     async signOut() { sessao = null; await idbSet('sessao', null); avisar('SIGNED_OUT'); return { error: null }; }

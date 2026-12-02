@@ -117,7 +117,7 @@ td.r,th.r{text-align:right}
     <form id="formLogin">
       <div id="campoNome" class="hide"><label for="lgNome">Seu nome</label><input id="lgNome" autocomplete="name"></div>
       <label for="lgEmail">E-mail</label><input id="lgEmail" type="email" required autocomplete="email">
-      <div id="campoSenha"><label for="lgSenha">Senha</label><input id="lgSenha" type="password" minlength="6" autocomplete="current-password"></div>
+      <div id="campoSenha"><label for="lgSenha">Senha</label><input id="lgSenha" type="password" minlength="8" autocomplete="current-password"></div>
       <div id="lgMsg"></div>
       <button class="btn pri full" style="margin-top:14px" id="lgBotao">Entrar</button>
     </form>
@@ -130,8 +130,8 @@ td.r,th.r{text-align:right}
 
 <div id="telaPendente" class="login hide">
   <div class="card">
-    <h2>Aguardando liberação</h2>
-    <p>Seu acesso foi criado. Um responsável pelo livro caixa precisa liberar o seu perfil (<b>Lança</b> ou <b>Consulta</b>).</p>
+    <h2 id="pendTitulo">Aguardando liberação</h2>
+    <p id="pendTexto">Seu acesso foi criado. Um responsável pelo livro caixa precisa liberar o seu perfil (<b>Lança</b> ou <b>Consulta</b>).</p>
     <p class="muted small" id="pendEmail"></p>
     <button class="btn full" id="btnPendRecarregar">Já fui liberado</button>
     <button class="btn full" style="margin-top:8px" id="btnPendSair">Sair</button>
@@ -162,7 +162,10 @@ const app = $('#app');
 // ---------- utilidades ----------
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const brl = v => (Number(v) || 0).toLocaleString('pt-BR', {style:'currency', currency:'BRL'});
-const dataBR = d => d ? d.slice(0,10).split('-').reverse().join('/') : '';
+// datas com horário (ex.: criado_em) são convertidas para o fuso do aparelho antes de mostrar o dia
+const dataBR = d => { if (!d) return ''; d = String(d);
+  if (d.length > 10) { const t = new Date(d); if (!isNaN(t)) { t.setMinutes(t.getMinutes() - t.getTimezoneOffset()); d = t.toISOString(); } }
+  return d.slice(0,10).split('-').reverse().join('/'); };
 const hoje = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
 // valores digitados: "150000" vira "1.500,00" (preenche da direita, como máquina de cartão)
 const moedaTxt = v => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -188,7 +191,7 @@ const opts = (obj, sel) => Object.entries(obj).map(([k,v]) => `<option value="${
 // Sem Supabase configurado (ou com ?teste no endereço) o app abre no MODO DE TESTE:
 // dados guardados só neste navegador, nada vai para a internet.
 const semConfig = !CFG.supabaseUrl || CFG.supabaseUrl.startsWith('COLE_');
-const DEMO = semConfig || new URLSearchParams(location.search).has('teste');
+const DEMO = semConfig; // com o Supabase configurado, o modo de teste fica desligado
 const sb = DEMO ? await (await import('./demo.js')).criarClienteDemo()
                 : (await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm'))
                     .createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
@@ -197,11 +200,11 @@ if (DEMO) {
   faixa.textContent = 'MODO DE TESTE – os dados ficam só neste aparelho';
   faixa.style.cssText = 'background:#c8962d;color:#1a1405;text-align:center;font-size:12.5px;font-weight:700;padding:4px 8px;position:sticky;top:0;z-index:7';
   document.body.prepend(faixa);
-  $('#lnkCriar').parentElement.classList.add('hide');
-  $('#formLogin').insertAdjacentHTML('afterend', `<div class="msg warn small" style="margin-top:12px">Modo de teste: entre com um dos perfis de exemplo.</div>
+  $('#formLogin').insertAdjacentHTML('afterend', `<div class="msg warn small" style="margin-top:12px">Modo de teste: entre com um dos perfis de exemplo,
+    ou toque em <b>Criar acesso</b> para simular um novo membro (ele fica Pendente até alguém do perfil Lança liberar em Mais → Usuários). A senha não é conferida.</div>
     <div class="grid2"><button class="btn pri" id="demoLanca">Entrar como Lança</button><button class="btn" id="demoConsulta">Entrar como Consulta</button></div>`);
-  $('#demoLanca').onclick = () => sb.auth.signInWithPassword({ email: 'lanca@teste', password: 'x' });
-  $('#demoConsulta').onclick = () => sb.auth.signInWithPassword({ email: 'consulta@teste', password: 'x' });
+  $('#demoLanca').onclick = () => (marcarUso(), sb.auth.signInWithPassword({ email: 'lanca@teste', password: 'x' }));
+  $('#demoConsulta').onclick = () => (marcarUso(), sb.auth.signInWithPassword({ email: 'consulta@teste', password: 'x' }));
 }
 const urlSegura = u => (typeof u === 'string' && (u.startsWith('https://') || (DEMO && u.startsWith('blob:')))) ? u : '';
 
@@ -240,13 +243,14 @@ $('#lnkEsqueci').onclick = e => { e.preventDefault(); modoLogin = 'esqueci'; aju
 $('#formLogin').onsubmit = async e => {
   e.preventDefault();
   const email = $('#lgEmail').value.trim(), senha = $('#lgSenha').value, btn = $('#lgBotao'), msg = $('#lgMsg');
-  btn.disabled = true; msg.innerHTML = '';
+  btn.disabled = true; msg.innerHTML = ''; marcarUso();
   try {
     if (modoLogin === 'entrar') {
       const { error } = await sb.auth.signInWithPassword({ email, password: senha }); if (error) throw error;
     } else if (modoLogin === 'criar') {
       const nome = $('#lgNome').value.trim();
       if (!nome) throw new Error('Informe seu nome.');
+      if (senha.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres.');
       const { data, error } = await sb.auth.signUp({ email, password: senha, options: { data: { nome }, emailRedirectTo: location.origin + location.pathname } });
       if (error) throw error;
       if (!data.session) msg.innerHTML = '<div class="msg ok">Acesso criado. Confirme pelo link enviado ao seu e-mail e depois entre.</div>';
@@ -268,9 +272,26 @@ sb.auth.onAuthStateChange((ev) => {
   if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') iniciar();
 });
 
+// ---------- saída automática após 30 minutos sem uso ----------
+// protege quando o celular ou computador fica aberto/esquecido ou é de uso compartilhado
+const MINUTOS_SEM_USO = 30, CHAVE_USO = 'livro-caixa-ultimo-uso';
+const marcarUso = () => { try { localStorage.setItem(CHAVE_USO, String(Date.now())); } catch {} };
+const ultimoUso = () => { try { return Number(localStorage.getItem(CHAVE_USO)) || 0; } catch { return 0; } };
+const expirou = () => ultimoUso() && Date.now() - ultimoUso() > MINUTOS_SEM_USO * 60000;
+let marcadoHa = 0;
+['click','keydown','touchstart','scroll'].forEach(ev => document.addEventListener(ev, () => {
+  if (Date.now() - marcadoHa > 15000) { marcadoHa = Date.now(); marcarUso(); }
+}, { passive: true }));
+async function verificarUso(){
+  if (S.user && expirou()) { await sb.auth.signOut(); setTimeout(() => toast(`Saída automática após ${MINUTOS_SEM_USO} minutos sem uso.`), 300); }
+}
+setInterval(verificarUso, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) verificarUso(); });
+
 async function pedirNovaSenha(){
-  const s = prompt('Digite a nova senha (mínimo 6 caracteres):');
+  const s = prompt('Digite a nova senha (mínimo 8 caracteres):');
   if (!s) return;
+  if (s.length < 8) { alert('A senha precisa ter pelo menos 8 caracteres.'); return pedirNovaSenha(); }
   const { error } = await sb.auth.updateUser({ password: s });
   alert(error ? 'Não foi possível alterar: ' + erroMsg(error) : 'Senha alterada.');
 }
@@ -281,12 +302,18 @@ async function iniciar(){
   try {
     const { data: { session } } = await sb.auth.getSession();
     if (!session) { S.user = null; telaLogin(); return; }
+    if (expirou()) { S.user = null; telaLogin(); sb.auth.signOut(); return; }
+    marcarUso();
     S.user = session.user;
     const { data: p } = await sb.from('perfis').select('*').eq('id', S.user.id).maybeSingle();
     S.perfil = p || { perfil: 'pendente', nome: '', email: S.user.email };
-    if (S.perfil.perfil === 'pendente') {
+    if (!['consulta','lanca'].includes(S.perfil.perfil)) {
       ['#topo','#app','#nav','#telaLogin'].forEach(s => $(s).classList.add('hide'));
       $('#telaPendente').classList.remove('hide');
+      const inativo = S.perfil.perfil === 'inativo';
+      $('#pendTitulo').textContent = inativo ? 'Acesso desativado' : 'Aguardando liberação';
+      $('#pendTexto').innerHTML = inativo ? 'Seu acesso ao livro caixa foi desativado. Em caso de dúvida, procure a diretoria do Conselho.'
+        : 'Seu acesso foi criado. Um responsável pelo livro caixa precisa liberar o seu perfil (<b>Lança</b> ou <b>Consulta</b>).';
       $('#pendEmail').textContent = 'Conectado como ' + (S.user.email || '');
       return;
     }
@@ -321,14 +348,15 @@ $('#dlgFechar').onclick = fechar;
 
 // ---------- fotos ----------
 async function reduzirImagem(file){
-  if (!file.type.startsWith('image/') || file.type === 'image/heic') return file;
+  if (!file.type.startsWith('image/')) return file;
   try {
     const bmp = await createImageBitmap(file);
     const max = 1600, k = Math.min(1, max / Math.max(bmp.width, bmp.height));
     const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width*k); cv.height = Math.round(bmp.height*k);
     cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
     const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.82));
-    return blob && blob.size < file.size ? new File([blob], 'foto.jpg', {type:'image/jpeg'}) : file;
+    // sempre usa a cópia regravada: ela não leva a localização (GPS) nem os dados do aparelho
+    return blob ? new File([blob], 'foto.jpg', {type:'image/jpeg'}) : file;
   } catch { return file; }
 }
 async function enviarAnexo(lancId, file, tipo){
@@ -851,26 +879,31 @@ TELAS.conciliacao = async (arg = {}) => {
       sb.from('conciliacoes').select('*').eq('conta_id', conta).eq('mes', `${mes}-01`).maybeSingle()
     ]);
     const sis = Number(saldo || 0);
+    const fechado = !!conc?.fechada, editavel = podeLancar() && !fechado, dis = editavel ? '' : 'disabled';
     $('#kCorpo').innerHTML = `
+      ${fechado ? `<div class="msg ok"><b>Mês fechado.</b> Os saldos conferiram e não são aceitos novos lançamentos com data até ${mes.slice(5)}/${mes.slice(0,4)} nesta conta.
+        ${podeLancar() ? '<button class="btn full" id="kReabrir" style="margin-top:8px">Reabrir o mês (fica registrado)</button>' : ''}</div>` : ''}
       <div class="card"><div class="grid2">
         <div class="kv"><div class="l">Saldo no sistema em ${dataBR(fim)}</div><div class="v n">${brl(sis)}</div></div>
         <div class="kv"><div class="l">Diferença</div><div class="v n" id="kDif">—</div></div></div>
         <label for="kExtrato">Saldo do extrato em ${dataBR(fim)} (R$)</label>
-        <input id="kExtrato" class="moeda negativo" inputmode="numeric" value="${conc ? moedaTxt(conc.saldo_extrato) : ''}" ${podeLancar() ? '' : 'disabled'}>
-        <label for="kObs">Observação</label><input id="kObs" value="${esc(conc?.observacao)}" ${podeLancar() ? '' : 'disabled'}>
+        <input id="kExtrato" class="moeda negativo" inputmode="numeric" value="${conc ? moedaTxt(conc.saldo_extrato) : ''}" ${dis}>
+        <label for="kObs">Observação</label><input id="kObs" value="${esc(conc?.observacao)}" ${dis}>
         ${conc ? `<p class="muted small">Conciliação registrada em ${dataBR(conc.criado_em)}.</p>` : ''}
       </div>
       <h3>Lançamentos do mês – marque os que conferem com o extrato</h3>
-      <div class="card">${(ls || []).map(l => `<label class="chk" style="margin:0;font-weight:400"><input type="checkbox" data-k="${l.id}" ${l.conciliado ? 'checked' : ''} ${podeLancar() ? '' : 'disabled'}>
+      <div class="card">${(ls || []).map(l => `<label class="chk" style="margin:0;font-weight:400"><input type="checkbox" data-k="${l.id}" ${l.conciliado ? 'checked' : ''} ${dis}>
         <span class="grow">${dataBR(l.data)} · ${esc(l.favorecido || l.descricao || TIPOS_LANC[l.tipo])}<br><span class="muted small">${esc(verbaNome(l.verba_id))}</span></span>
         <b class="n ${l.sinal > 0 ? 'pos' : 'neg'}">${l.sinal > 0 ? '+' : '−'}${brl(l.valor)}</b></label>`).join('') || '<div class="empty">Sem lançamentos no mês.</div>'}</div>
-      ${podeLancar() ? '<button class="btn pri full" id="kSalvar">Salvar conciliação</button>' : ''}`;
+      ${editavel ? '<button class="btn pri full" id="kSalvar">Salvar conciliação</button>' : ''}`;
     const atualizarDif = () => { const e = num($('#kExtrato').value); const d = isFinite(e) && $('#kExtrato').value.trim() ? e - sis : null;
       $('#kDif').textContent = d == null ? '—' : brl(d); $('#kDif').className = 'v n ' + (d == null ? '' : Math.abs(d) < 0.005 ? 'pos' : 'neg'); };
     $('#kExtrato').oninput = atualizarDif; atualizarDif();
     $('#kSalvar')?.addEventListener('click', async () => {
       const e = num($('#kExtrato').value); if (!isFinite(e) || !$('#kExtrato').value.trim()) { toast('Informe o saldo do extrato.'); return; }
-      const reg = { conta_id: conta, mes: `${mes}-01`, saldo_extrato: e, saldo_sistema: sis, observacao: $('#kObs').value.trim() };
+      const confere = Math.abs(e - sis) < 0.005;
+      const fecharMes = confere && confirm('Os saldos conferem. Fechar o mês?\n\nDepois de fechado, ninguém consegue lançar com data até este mês nesta conta, a não ser que o mês seja reaberto (fica registrado no histórico).');
+      const reg = { conta_id: conta, mes: `${mes}-01`, saldo_extrato: e, saldo_sistema: sis, observacao: $('#kObs').value.trim(), fechada: fecharMes };
       const r = conc ? await sb.from('conciliacoes').update(reg).eq('id', conc.id) : await sb.from('conciliacoes').insert(reg);
       if (r.error) { toast(erroMsg(r.error)); return; }
       const marcar = [...document.querySelectorAll('[data-k]')];
@@ -878,8 +911,14 @@ TELAS.conciliacao = async (arg = {}) => {
         const l = ls.find(x => x.id === Number(cb.dataset.k));
         if (l && l.conciliado !== cb.checked) await sb.from('lancamentos').update({ conciliado: cb.checked, conciliado_em: cb.checked ? new Date().toISOString() : null, conciliado_por: cb.checked ? S.user.id : null }).eq('id', l.id);
       }
-      toast(Math.abs(e - sis) < 0.005 ? 'Conciliação salva: saldos conferem.' : 'Conciliação salva com diferença de ' + brl(e - sis) + '.');
+      toast(fecharMes ? 'Conciliação salva e mês fechado.' : confere ? 'Conciliação salva: saldos conferem.' : 'Conciliação salva com diferença de ' + brl(e - sis) + '.');
       carregar();
+    });
+    $('#kReabrir')?.addEventListener('click', async () => {
+      const motivo = prompt('Motivo para reabrir o mês (fica registrado):'); if (!motivo || !motivo.trim()) return;
+      const obs = [conc.observacao, `Reaberto em ${dataBR(hoje())} por ${S.perfil.nome || S.user.email}: ${motivo.trim()}`].filter(Boolean).join(' | ');
+      const { error } = await sb.from('conciliacoes').update({ fechada: false, observacao: obs }).eq('id', conc.id);
+      toast(error ? erroMsg(error) : 'Mês reaberto.'); carregar();
     });
   }
   $('#kConta').onchange = carregar; $('#kMes').onchange = carregar;
@@ -975,14 +1014,40 @@ async function telaImportacao(X, ex, nomeArq, conta, aoTerminar){
 TELAS.usuarios = async () => {
   if (!podeLancar()) return ir('mais');
   const { data, error } = await sb.from('perfis').select('*').order('criado_em'); if (error) throw error;
-  const rotulo = { pendente:'Pendente (sem acesso)', consulta:'Consulta', lanca:'Lança' };
+  const rotulo = { pendente:'Pendente (sem acesso)', consulta:'Consulta', lanca:'Lança', inativo:'Desativado (sem acesso)' };
+  const link = location.origin + location.pathname;
+  const ordem = { pendente: 0, lanca: 1, consulta: 2, inativo: 3 };
+  const lista = [...data].sort((a, b) => ordem[a.perfil] - ordem[b.perfil] || String(a.nome).localeCompare(String(b.nome)));
+  const pend = data.filter(p => p.perfil === 'pendente').length;
   app.innerHTML = `<h2>Usuários e perfis</h2>
-  <p class="muted small" style="margin-top:-6px">Quem cria acesso fica <b>Pendente</b> até ser liberado aqui. <b>Lança</b>: registra contas, verbas, lançamentos e fotos. <b>Consulta</b>: só visualiza.</p>
-  <div class="card">${data.map(p => `<div class="chk" style="align-items:flex-start"><div class="grow"><b>${esc(p.nome || '(sem nome)')}</b>${p.id === S.user.id ? ' <span class="badge">você</span>' : ''}<br><span class="muted small">${esc(p.email)}</span></div>
-    <select data-p="${p.id}" style="width:auto" ${p.id === S.user.id ? 'disabled' : ''}>${opts(rotulo, p.perfil)}</select></div>`).join('')}</div>`;
+  <div class="card"><b>Como incluir uma pessoa</b>
+    <ol class="small" style="padding-left:18px;margin:8px 0">
+      <li>Envie a ela o endereço do livro caixa: <b style="word-break:break-all">${esc(link)}</b></li>
+      <li>Ela toca em <b>Criar acesso</b> e informa nome, e-mail e uma senha só dela${DEMO ? '' : ' (e confirma pelo e-mail que receber)'}.</li>
+      <li>Ela aparece aqui como <b>Pendente</b>. Escolha <b>Consulta</b> ou <b>Lança</b>.</li>
+    </ol>
+    <button class="btn full" id="uCopiar">Copiar o endereço para enviar</button>
+    <p class="muted small" style="margin:8px 0 0">Cada pessoa cria a própria senha: ninguém, nem quem libera, fica sabendo a senha dos outros.
+      Quem sair do Conselho deve ser marcado como <b>Desativado</b>: perde o acesso na hora, e o histórico do que fez continua guardado.</p></div>
+  <div class="card small"><b>Lança</b>: registra contas, verbas, lançamentos, fotos, conciliação e libera usuários.<br>
+    <b>Consulta</b>: só visualiza (indicado para conselho fiscal, presidência e membros).<br>
+    <b>Pendente / Desativado</b>: não vê nada.</div>
+  ${pend ? `<div class="msg warn">${pend} pessoa(s) aguardando liberação.</div>` : ''}
+  <div class="card">${lista.map(p => `<div class="chk" style="align-items:flex-start"><div class="grow"><b>${esc(p.nome || '(sem nome)')}</b>${p.id === S.user.id ? ' <span class="badge">você</span>' : ''}${p.perfil === 'pendente' ? ' <span class="badge warn">novo</span>' : ''}
+      <br><span class="muted small">${esc(p.email)} · desde ${dataBR(p.criado_em)}</span></div>
+    <select data-p="${p.id}" data-antes="${p.perfil}" aria-label="Perfil de ${esc(p.nome || p.email)}" style="width:auto" ${p.id === S.user.id ? 'disabled title="Peça a outra pessoa do perfil Lança para alterar o seu perfil"' : ''}>${opts(rotulo, p.perfil)}</select></div>`).join('')}</div>
+  <p class="muted small">Recomendação: ter pelo menos duas pessoas no perfil Lança (para não ficar sem acesso se uma sair) e deixar o conselho fiscal como Consulta.</p>`;
+  $('#uCopiar').onclick = async () => {
+    try { await navigator.clipboard.writeText(link); toast('Endereço copiado.'); } catch { prompt('Copie o endereço:', link); }
+  };
   app.querySelectorAll('[data-p]').forEach(sel => sel.onchange = async () => {
-    const { error } = await sb.from('perfis').update({ perfil: sel.value }).eq('id', sel.dataset.p);
-    toast(error ? erroMsg(error) : 'Perfil atualizado.');
+    const novo = sel.value, nome = sel.closest('.chk').querySelector('b').textContent;
+    const avisos = { lanca: `Dar o perfil LANÇA para ${nome}? A pessoa poderá lançar, alterar cadastros e liberar outras pessoas.`,
+      inativo: `Desativar o acesso de ${nome}? A pessoa deixa de ver o livro caixa imediatamente.` };
+    if (avisos[novo] && !confirm(avisos[novo])) { sel.value = sel.dataset.antes; return; }
+    const { error } = await sb.from('perfis').update({ perfil: novo }).eq('id', sel.dataset.p);
+    if (error) { sel.value = sel.dataset.antes; toast(erroMsg(error)); return; }
+    sel.dataset.antes = novo; toast('Perfil atualizado.');
   });
 };
 
@@ -1009,8 +1074,10 @@ async function buscarTudo(tabela, ordem = 'id'){
   }
   return todos;
 }
+// texto que começa com = + - @ pode virar fórmula no Excel; números negativos continuam números
+const semFormula = v => { const t = String(v ?? ''); return /^[=+\-@\t\r]/.test(t) && !/^-?[\d.,]+$/.test(t) ? "'" + t : t; };
 function csvDe(linhas, colunas){
-  const cel = v => `"${String(v ?? '').replace(/"/g,'""')}"`;
+  const cel = v => `"${semFormula(v).replace(/"/g,'""')}"`;
   const fmt = (k, v) => (typeof v === 'number' || /^(valor|saldo|recebido|aplicado|transferencias|falta_receber|valor_previsto|saldo_inicial|saldo_extrato|saldo_sistema)$/.test(k)) && v != null && v !== '' ? String(v).replace('.', ',') : (typeof v === 'object' && v ? JSON.stringify(v) : v);
   return '﻿' + [colunas.map(cel).join(';'), ...linhas.map(l => colunas.map(k => cel(fmt(k, l[k]))).join(';'))].join('\r\n');
 }
@@ -1097,7 +1164,7 @@ function exportarCSV(ls, nome){
   const linhas = ls.map(l => [l.id, dataBR(l.data), contaNome(l.conta_id), verbaNome(l.verba_id), TIPOS_LANC[l.tipo],
     l.sinal > 0 ? String(l.valor).replace('.',',') : '', l.sinal < 0 ? String(l.valor).replace('.',',') : '',
     l.favorecido, l.descricao, FORMAS[l.forma] || l.forma, l.doc_fiscal, l.doc_bancario, l.conciliado ? 'Sim' : 'Não', l.estornado ? 'Sim' : 'Não', (l.anexos||[]).length]);
-  const csv = [cab, ...linhas].map(r => r.map(v => `"${String(v ?? '').replace(/"/g,'""')}"`).join(';')).join('\r\n');
+  const csv = [cab, ...linhas].map(r => r.map(v => `"${semFormula(v).replace(/"/g,'""')}"`).join(';')).join('\r\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })); a.download = nome; a.click();
 }
 

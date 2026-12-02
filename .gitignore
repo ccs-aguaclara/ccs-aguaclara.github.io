@@ -1,0 +1,6 @@
+# não publicar
+*.docx
+*.doc
+~$*
+WhatsApp*
+node_modules/

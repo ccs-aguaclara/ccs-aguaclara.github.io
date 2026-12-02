@@ -837,6 +837,7 @@ TELAS.mais = async () => {
     <div class="item" data-ir="conciliacao"><div class="grow"><div class="desc">Conciliação bancária</div><div class="muted small">Comparar com o saldo do extrato, mês a mês</div></div></div>
     ${podeLancar() ? '<div class="item" data-ir="usuarios"><div class="grow"><div class="desc">Usuários e perfis</div><div class="muted small">Liberar acesso: Lança ou Consulta</div></div></div>' : ''}
     <div class="item" data-ir="auditoria"><div class="grow"><div class="desc">Histórico de alterações</div><div class="muted small">Quem fez o quê e quando</div></div></div>
+    <a class="item" href="manual.pdf" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="grow"><div class="desc">Manual de uso (PDF)</div><div class="muted small">Passo a passo de todas as funções</div></div></a>
     ${podeLancar() ? '<div class="item" data-ir="backup"><div class="grow"><div class="desc">Backup completo</div><div class="muted small">Baixar planilhas + todas as fotos em um arquivo .zip</div></div></div>' : ''}
   </div>
   <div class="card"><div class="muted small">Conectado como</div><b>${esc(S.perfil.nome || S.user.email)}</b> · ${podeLancar() ? 'Lança' : 'Consulta'}<br><span class="muted small">${esc(S.user.email)}</span>
